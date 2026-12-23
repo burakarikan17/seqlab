@@ -1,0 +1,43 @@
+[project]
+name = "seqlab"
+version = "1.0.0"
+description = "Biyolojik dizi hizalama ve analiz platformu"
+requires-python = ">=3.11"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # Türkçe karakterler ambiguous sayılmasın
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+markers = [
+    "slow: uzun süren testler (benchmark, büyük diziler)",
+    "oracle: Biopython karşılaştırma testleri",
+]
+
+[tool.coverage.run]
+source = ["src/seqlab"]
+omit = ["*/__init__.py"]
+
+[tool.mypy]
+python_version = "3.11"
+packages = ["seqlab"]
+mypy_path = "src"
+ignore_missing_imports = true

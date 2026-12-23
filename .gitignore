@@ -1,0 +1,39 @@
+# Ortam
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# Node / frontend
+node_modules/
+web/dist/
+web/.vite/
+
+# Yapı çıktıları
+dist/
+build/
+*.egg-info/
+
+# Editör / işletim sistemi
+.vscode/
+.idea/
+.DS_Store
+*.log
+
+# Teslim dosyaları (üretilir, commit edilmez)
+repo_bundle.txt
+git_history.txt
+*_Teslim.zip
+
+# Çalışma kılavuzu (kişisel)
+KICKOFF.md
+
+# Referans uygulama (kişisel, repoya girmez)
+_reference/

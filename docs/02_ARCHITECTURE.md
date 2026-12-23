@@ -1,0 +1,411 @@
+# Sistem Mimarisi ve Tasarım — SeqLab
+
+## Sistem Mimarisi
+
+SeqLab, tek bir Docker imajı olarak dağıtılan **modüler monolit**tir. FastAPI
+hem REST API'yi sunar hem de derlenmiş React varlıklarını statik dosya olarak
+servis eder; böylece tek canlı URL ve CORS'suz bir dağıtım elde edilir.
+
+```mermaid
+graph TB
+    subgraph client["İstemci (Tarayıcı)"]
+        UI[React + TypeScript SPA]
+        VIZ[DP Matris Görselleştirici<br/>Canvas]
+    end
+
+    subgraph container["Docker Konteyneri — Render Web Service"]
+        subgraph api["FastAPI Uygulaması"]
+            ROUTES[HTTP Yönlendirme Katmanı<br/>api/routes]
+            SCHEMA[Pydantic Şemaları<br/>doğrulama + serileştirme]
+            SERVICE[Servis Katmanı<br/>alignment_service<br/>benchmark_service]
+            STATIC[Statik Dosya Sunucu<br/>React build çıktısı]
+        end
+
+        subgraph domain["Alan Çekirdeği — saf Python, framework'süz"]
+            CORE[core/<br/>types · sequence · matrices]
+            ALGO[algorithms/<br/>needleman · smith<br/>gotoh · seed_extend]
+        end
+
+        subgraph data["Veri Erişim Katmanı"]
+            ORM[SQLAlchemy Modelleri]
+            REPO[Repository]
+        end
+    end
+
+    DB[(PostgreSQL<br/>Render Managed)]
+
+    UI -->|REST / JSON| ROUTES
+    VIZ -.-> UI
+    UI -->|ilk yükleme| STATIC
+    ROUTES --> SCHEMA
+    SCHEMA --> SERVICE
+    SERVICE --> ALGO
+    ALGO --> CORE
+    SERVICE --> REPO
+    REPO --> ORM
+    ORM -->|SQL| DB
+
+    style domain fill:#e8f4ea,stroke:#2d6a4f
+    style data fill:#eef2f7,stroke:#34558b
+    style api fill:#fdf2e3,stroke:#b07d2b
+```
+
+### Katman sorumlulukları
+
+| Katman | Sorumluluk | Bağımlılık yönü |
+|---|---|---|
+| **core/** | Alan tipleri, dizi ayrıştırma, skorlama matrisleri | Hiçbir şeye bağımlı değil |
+| **algorithms/** | Hizalama algoritmaları | Yalnızca `core`'a |
+| **servis** | İş akışı düzenleme, kalıcılık kararı, benchmark koşumu | `algorithms` + `repository` |
+| **api/** | HTTP sözleşmesi, doğrulama, hata haritalama | `servis` |
+| **db/** | Kalıcılık | `core` tiplerinden bağımsız ORM modelleri |
+
+Bağımlılık okları **her zaman içe doğrudur**: alan çekirdeği FastAPI'yi,
+SQLAlchemy'yi veya HTTP'yi bilmez. Bu, algoritmaların bir CLI aracında ya da
+Jupyter defterinde değişiklik olmadan kullanılabilmesini sağlar (ADR-02).
+
+### İstek akışı — bir hizalama analizi
+
+```mermaid
+sequenceDiagram
+    participant U as Kullanıcı
+    participant R as React SPA
+    participant A as FastAPI /api/v1/align
+    participant S as AlignmentService
+    participant G as algorithms.registry
+    participant D as PostgreSQL
+
+    U->>R: İki dizi + mod + skorlama seçer
+    R->>A: POST /api/v1/align
+    A->>A: Pydantic doğrulama
+    A->>S: align_request(dto)
+    S->>S: parse_fasta + validate_sequence
+    S->>G: align(mode, seq1, seq2, scheme)
+    G-->>S: AlignmentResult (+DP matrisi)
+    S->>D: INSERT analysis, alignment_result
+    D-->>S: analysis_id
+    S-->>A: AlignmentResponse
+    A-->>R: 200 JSON (matris ≤200×200 ise dahil)
+    R->>R: Isı haritası + geri izleme çizimi
+    R-->>U: Hizalama, istatistikler, matris
+```
+
+## Veritabanı Şeması (ERD)
+
+```mermaid
+erDiagram
+    SESSIONS ||--o{ ANALYSES : "başlatır"
+    ANALYSES ||--|| ALIGNMENT_RESULTS : "üretir"
+    ANALYSES }o--|| SCORING_SCHEMES : "kullanır"
+    ANALYSES ||--o{ BENCHMARK_RUNS : "tetikler"
+    SAMPLE_SEQUENCES ||--o{ ANALYSES : "kaynak olur"
+
+    SESSIONS {
+        uuid id PK
+        string token UK "kimliksiz oturum belirteci"
+        timestamp created_at
+        timestamp last_seen_at
+    }
+
+    ANALYSES {
+        uuid id PK
+        uuid session_id FK
+        uuid scoring_scheme_id FK
+        uuid sample_sequence_id FK "nullable"
+        string mode "global|local|global_affine|local_affine|seed_extend"
+        string seq1_label
+        string seq2_label
+        text seq1_residues
+        text seq2_residues
+        string sequence_type "dna|rna|protein"
+        int seq1_length
+        int seq2_length
+        timestamp created_at
+    }
+
+    SCORING_SCHEMES {
+        uuid id PK
+        string matrix_name "BLOSUM62|PAM250|EDNAFULL|simple"
+        boolean use_matrix
+        int match_score
+        int mismatch_score
+        int gap_open
+        int gap_extend
+    }
+
+    ALIGNMENT_RESULTS {
+        uuid id PK
+        uuid analysis_id FK UK
+        float score
+        float identity_pct
+        float similarity_pct
+        float gap_pct
+        int match_count
+        int mismatch_count
+        int gap_count
+        int alignment_length
+        text aligned_seq1
+        text aligned_seq2
+        text match_line
+        int seq1_start
+        int seq1_end
+        int seq2_start
+        int seq2_end
+        float elapsed_ms
+        bigint cells_computed
+        jsonb metadata "algoritmaya özgü alanlar"
+    }
+
+    BENCHMARK_RUNS {
+        uuid id PK
+        uuid analysis_id FK "nullable"
+        string mode
+        int sequence_length
+        int repetitions
+        float mean_elapsed_ms
+        float stddev_ms
+        bigint cells_computed
+        float cells_per_ms
+        timestamp created_at
+    }
+
+    SAMPLE_SEQUENCES {
+        uuid id PK
+        string name UK
+        string accession
+        string organism
+        string sequence_type
+        text residues
+        string description
+    }
+```
+
+### Tasarım notları
+
+- **`metadata` JSONB**: her algoritmanın kendine özgü çıktısı vardır
+  (seed-extend için `k`, `seed_count`, `speedup_ratio`; Gotoh için matris
+  listesi). Bunlar için ayrı sütun açmak tabloyu seyrekleştirirdi;
+  şemasız alan daha uygundur.
+- **DP matrisi saklanmaz**: 1000×1000 bir matris ~8 MB'tır ve yeniden
+  hesaplanabilir. Yalnızca hizalama çıktısı ve istatistikler kalıcıdır.
+- **`SCORING_SCHEMES` ayrı tablo**: aynı şema birçok analizde tekrarlanır;
+  normalleştirme hem yeri hem de "bu parametrelerle kaç analiz yapıldı"
+  sorgusunu kolaylaştırır.
+- **Oturumlar kimliksiz**: `token` tarayıcıda `localStorage`'da tutulan rastgele
+  UUID'dir. Kişisel veri toplanmaz.
+
+## API Özeti
+
+Tüm uç noktalar `/api/v1` önekiyle sunulur. OpenAPI şeması `/docs` adresinde
+etkileşimli olarak erişilebilirdir.
+
+| Yöntem | Yol | Açıklama | Başarı |
+|---|---|---|---|
+| `GET` | `/health` | Sağlık kontrolü: uygulama sürümü, veritabanı bağlantısı, çalışma süresi | `200` |
+| `POST` | `/api/v1/align` | İki diziyi hizalar, sonucu kalıcılaştırır | `200` |
+| `GET` | `/api/v1/analyses` | Oturumun analiz geçmişi (sayfalı) | `200` |
+| `GET` | `/api/v1/analyses/{id}` | Tek analizin tam sonucu | `200` |
+| `DELETE` | `/api/v1/analyses/{id}` | Analizi siler | `204` |
+| `POST` | `/api/v1/benchmark` | Seçilen modlar için artan uzunlukta süre ölçümü | `200` |
+| `GET` | `/api/v1/sequences/samples` | Hazır örnek dizi kütüphanesi | `200` |
+| `POST` | `/api/v1/sequences/analyze` | Tek dizi için kompozisyon, GC%, uzunluk | `200` |
+| `GET` | `/api/v1/matrices` | Kullanılabilir skorlama matrisleri ve alfabeleri | `200` |
+
+### Hata sözleşmesi
+
+Tüm hatalar `application/problem+json` benzeri tek biçimde döner:
+
+```json
+{
+  "error": "validation_error",
+  "message": "dna alfabesinde geçersiz karakter(ler): X, Z",
+  "field": "seq1",
+  "request_id": "7f3c1a2e-..."
+}
+```
+
+| Durum | Anlam |
+|---|---|
+| `400` | Geçersiz dizi, bilinmeyen matris, tutarsız parametre |
+| `404` | Analiz bulunamadı |
+| `413` | Dizi uzunluk sınırını aşıyor (>5000) |
+| `422` | Pydantic şema ihlali |
+| `500` | Beklenmeyen hata (`request_id` ile loglanır) |
+
+### Örnek istek/yanıt
+
+```http
+POST /api/v1/align
+Content-Type: application/json
+
+{
+  "seq1": ">human_HBA\nMVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHF",
+  "seq2": ">mouse_HBA\nMVLSGEDKSNIKAAWGKIGGHGAEYGAEALERMFASFPTTKTYFPHF",
+  "mode": "global_affine",
+  "scoring": {
+    "matrix_name": "BLOSUM62",
+    "use_matrix": true,
+    "gap_open": -11,
+    "gap_extend": -1
+  },
+  "include_matrix": true
+}
+```
+
+```json
+{
+  "analysis_id": "3e9c...",
+  "mode": "global_affine",
+  "alignment": {
+    "aligned_seq1": "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHF",
+    "aligned_seq2": "MVLSGEDKSNIKAAWGKIGGHGAEYGAEALERMFASFPTTKTYFPHF",
+    "match_line":   "||||...||.|||||||:|.|:|||||||||||||.||||||||||||"
+  },
+  "statistics": {
+    "score": 201.0, "identity": 78.72, "similarity": 89.36,
+    "gap_count": 0, "alignment_length": 47
+  },
+  "performance": { "elapsed_ms": 12.4, "cells_computed": 6627 },
+  "matrix": { "included": true, "rows": 48, "cols": 48, "values": [[...]] },
+  "traceback_path": [[0,0],[1,1],"..."]
+}
+```
+
+## Mimari Kararlar (ADR)
+
+### ADR-01: Veritabanı olarak PostgreSQL (SQLite yerine)
+
+- **Durum:** Kabul edildi
+- **Bağlam:** Uygulama analiz geçmişini ve benchmark sonuçlarını kalıcılaştırır.
+  Render'ın ücretsiz katmanında hem yönetilen PostgreSQL hem de kalıcı disk
+  üzerinde SQLite seçeneği vardır. SQLite tek dosyadır, kurulumu sıfırdır.
+- **Karar:** PostgreSQL kullanılacaktır.
+- **Gerekçe:**
+  1. **Konteyner diski geçicidir.** Render'ın ücretsiz web servisleri her
+     dağıtımda ve uyku sonrası yeniden başlatmada dosya sistemini sıfırlar.
+     SQLite dosyası kaybolur, analiz geçmişi özelliği (US-09) anlamını yitirir.
+     Kalıcı disk eklentisi ücretsiz katmanda yoktur.
+  2. **JSONB desteği.** `alignment_results.metadata` alanı algoritmaya göre
+     değişen yapıda veri tutar. PostgreSQL'de bu alan indekslenebilir ve
+     sorgulanabilir; SQLite'ta metin olarak saklanıp uygulamada ayrıştırılması
+     gerekir.
+  3. **Eşzamanlılık.** SQLite yazma işlemlerinde dosya düzeyinde kilit kullanır.
+     Benchmark uç noktası uzun süren bir işlemdir; bu sırada gelen hizalama
+     istekleri bloke olurdu.
+- **Sonuçlar:** Yerel geliştirmede `docker compose` ile bir PostgreSQL
+  konteyneri gerekir. Testlerde hız için SQLite'a düşülür (ADR-05).
+- **Değerlendirilen alternatifler:** SQLite (yukarıdaki üç nedenle elendi),
+  bellek içi sözlük (kalıcılık yok, US-09 karşılanmaz).
+
+---
+
+### ADR-02: Alan çekirdeği framework'ten bağımsız tutulacak
+
+- **Durum:** Kabul edildi
+- **Bağlam:** Algoritmalar FastAPI yönlendirme fonksiyonlarının içine
+  yazılabilir ya da Pydantic modellerini doğrudan kullanabilirdi. Bu, daha az
+  kod ve daha az dönüşüm katmanı anlamına gelirdi.
+- **Karar:** `core/` ve `algorithms/` paketleri yalnızca Python standart
+  kütüphanesine bağımlı olacaktır. Veri taşıma için Pydantic değil,
+  `dataclass` kullanılacaktır.
+- **Gerekçe:**
+  1. **Test hızı ve yalıtımı.** Algoritma testleri HTTP istemcisi, veritabanı
+     ya da uygulama bağlamı kurmadan çalışır. 40+ algoritma testi saniyenin
+     altında biter; bu, geliştirme sırasında sürekli test koşmayı mümkün kılar.
+  2. **Yeniden kullanılabilirlik.** Aynı kod bir CLI aracında, bir Jupyter
+     defterinde ya da benchmark betiğinde değişmeden kullanılır. Benchmark
+     servisi gerçekten bunu yapar.
+  3. **Değişim yalıtımı.** Pydantic v1→v2 gibi bir kırıcı güncelleme yalnızca
+     `api/` katmanını etkiler, algoritmalara dokunmaz.
+- **Sonuçlar:** API katmanında dataclass ↔ Pydantic dönüşümü için açık
+  eşleme kodu yazılması gerekir. Bu maliyet kabul edilmiştir.
+- **Değerlendirilen alternatifler:** Pydantic modellerini her katmanda
+  kullanmak (katman sızıntısı), algoritmaları route içine yazmak (test edilemez).
+
+---
+
+### ADR-03: Biopython yalnızca test bağımlılığı olacak
+
+- **Durum:** Kabul edildi
+- **Bağlam:** Biopython olgun bir `PairwiseAligner` sunar. Onu doğrudan
+  kullanmak hizalama kodunu tamamen gereksiz kılardı.
+- **Karar:** Hizalama algoritmaları sıfırdan yazılacak; Biopython yalnızca
+  `requirements-dev.txt` içinde yer alacak ve testlerde **referans gerçeklik
+  (oracle)** olarak kullanılacaktır.
+- **Gerekçe:**
+  1. **Dersin amacı.** Bu bir algoritma tasarımı projesidir; hazır kütüphane
+     çağırmak öğrenme hedefini ortadan kaldırır.
+  2. **Görselleştirme zorunluluğu.** US-04, DP matrisinin ve geri izleme
+     yolunun dışarı verilmesini gerektirir. Biopython bu iç yapıları
+     dışarıya açmaz; matrisi elde etmek için zaten kendi uygulamamız gerekir.
+  3. **Doğruluk güvencesi.** Sıfırdan yazmanın riski hatalı uygulamadır.
+     Biopython'ı oracle olarak kullanmak bu riski ortadan kaldırır: kendi
+     skorumuz referansla birebir eşleşmek zorundadır.
+- **Sonuçlar:** Üretim imajı Biopython içermez (daha küçük imaj). Test
+  paketi ağırdır ama yalnızca CI'da ve yerelde kurulur.
+- **Değerlendirilen alternatifler:** Biopython'ı üretimde kullanmak
+  (ders hedefine aykırı), oracle kullanmamak (doğruluk kanıtlanamaz).
+
+---
+
+### ADR-04: Tam DP matrisi bellekte tutulacak, Hirschberg uygulanmayacak
+
+- **Durum:** Kabul edildi
+- **Bağlam:** Needleman-Wunsch'un bellek karmaşıklığı O(nm)'dir. Hirschberg
+  algoritması böl-ve-yönet ile bunu O(min(n,m))'e indirir ve zaman
+  karmaşıklığını yalnızca iki kat artırır. 5000×5000 bir matris Python'da
+  ~1 GB tutar.
+- **Karar:** Tam matris tutulacak, dizi uzunluğu 5000 ile sınırlanacak ve
+  matris yalnızca 200×200'e kadar istemciye gönderilecektir.
+- **Gerekçe:**
+  1. **Ürünün temel değeri matrisin kendisidir.** US-04 matrisin
+     görselleştirilmesini ister. Hirschberg tam matrisi hiçbir zaman
+     oluşturmaz — onu kullanmak ürünün ayırt edici özelliğini yok ederdi.
+  2. **Sınır zaten var.** 5000 karakterlik üst sınır (PRD kapsam dışı
+     bölümü) bellek kullanımını ~200 MB ile sınırlar; bu, Render'ın 512 MB'lık
+     ücretsiz katmanında yönetilebilirdir.
+  3. **Karmaşıklık maliyeti.** Hirschberg'in doğru uygulanması ve test
+     edilmesi 7 günlük bütçede en az bir tam gün alır; karşılığında
+     kullanıcıya görünen bir fayda sağlamaz.
+- **Sonuçlar:** 5000 karakter üstü girdi `413` ile reddedilir. 200×200 üstü
+  hizalamalarda matris alanı `"included": false` döner ve arayüz
+  "matris görselleştirme bu boyutta devre dışı" uyarısı gösterir.
+- **Değerlendirilen alternatifler:** Hirschberg (ürün değerini yok eder),
+  matrisi diske yazmak (G/Ç darboğazı, kalıcılık sorunu).
+
+---
+
+### ADR-05: Testlerde SQLite, üretimde PostgreSQL
+
+- **Durum:** Kabul edildi
+- **Bağlam:** ADR-01 üretim için PostgreSQL'i seçti. Testlerin de aynı
+  motorda koşması ideal olurdu (dev/prod eşitliği), ancak CI'da PostgreSQL
+  servis konteyneri başlatmak her koşuma ~20 saniye ekler.
+- **Karar:** Test paketi varsayılan olarak bellek içi SQLite kullanacak;
+  CI'da ayrıca bir PostgreSQL işi (job) ile aynı testler tekrar koşulacaktır.
+- **Gerekçe:** Hızlı geri bildirim döngüsü (saniyeler) geliştirme sırasında
+  kritiktir; dev/prod eşitliği ise yalnızca birleştirme öncesi gereklidir.
+  İki katmanlı yaklaşım ikisini de verir.
+- **Sonuçlar:** JSONB'ye özgü sorgular SQLite'ta çalışmaz; repository katmanı
+  bu sorguları motordan bağımsız yazmak zorundadır.
+- **Değerlendirilen alternatifler:** Yalnızca SQLite (üretim hataları
+  kaçar), yalnızca PostgreSQL (yavaş döngü).
+
+---
+
+### ADR-06: Tek konteyner — React, FastAPI tarafından servis edilecek
+
+- **Durum:** Kabul edildi
+- **Bağlam:** Frontend Vercel'e, backend Render'a ayrı dağıtılabilirdi.
+- **Karar:** Çok aşamalı (multi-stage) tek Dockerfile; Node aşaması React'i
+  derler, Python aşaması hem API'yi sunar hem `dist/` çıktısını statik
+  olarak servis eder.
+- **Gerekçe:**
+  1. **Tek canlı URL.** Ödev tek bir `live_url` ister; iki servis iki URL
+     ve karışık bir demo anlamına gelirdi.
+  2. **CORS yok.** Aynı köken, tarayıcı tarafında yapılandırma gerektirmez.
+  3. **Atomik dağıtım.** Frontend ve backend sürümleri asla uyumsuz olmaz.
+- **Sonuçlar:** Frontend'de yapılan küçük bir değişiklik tüm imajın yeniden
+  derlenmesini gerektirir (~2 dk). Katman önbelleklemesi ile hafifletilir.
+- **Değerlendirilen alternatifler:** Vercel + Render (iki URL, CORS),
+  nginx ters vekil (gereksiz üçüncü bileşen).
