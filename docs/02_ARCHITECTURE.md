@@ -140,6 +140,8 @@ erDiagram
         float identity_pct
         float similarity_pct
         float gap_pct
+        float seq1_coverage_pct
+        float seq2_coverage_pct
         int match_count
         int mismatch_count
         int gap_count

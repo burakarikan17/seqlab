@@ -100,6 +100,8 @@ class AlignmentStatistics:
     mismatch_count: int
     gap_count: int
     alignment_length: int
+    seq1_coverage_pct: float
+    seq2_coverage_pct: float
 
 
 @dataclass(slots=True)
