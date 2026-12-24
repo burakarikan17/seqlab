@@ -102,6 +102,11 @@ Yeni bir kaynak dosya **her zaman** `src/` altına, yeni bir test
 
 - Yineleme bağıntısını docstring'in başına matematiksel olarak yaz
 - Zaman ve bellek karmaşıklığını açıkça belirt
+- Boşluk cezası kuralı: doğrusal modlar (`global`, `local`, `seed_extend`)
+  yalnızca `gap_extend` kullanır, `gap_open` yok sayılır
+  (L uzunluğundaki boşluk = `gap_extend * L`). Afin modlar (`global_affine`,
+  `local_affine`) ikisini de kullanır:
+  L uzunluğundaki boşluk = `gap_open + gap_extend * (L - 1)`
 - Geri izleme yolunu `AlignmentResult.traceback_path` içinde döndür
   (arayüz görselleştirmesi buna bağlı)
 - DP matrisini `score_matrix` içinde döndür; `keep_matrix=False`

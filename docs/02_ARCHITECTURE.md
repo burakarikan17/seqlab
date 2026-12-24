@@ -409,3 +409,50 @@ Content-Type: application/json
   derlenmesini gerektirir (~2 dk). Katman önbelleklemesi ile hafifletilir.
 - **Değerlendirilen alternatifler:** Vercel + Render (iki URL, CORS),
   nginx ters vekil (gereksiz üçüncü bileşen).
+
+---
+
+### ADR-07: Varsayılan boşluk cezaları matris ve boşluk modeline göre belirlenir
+
+- **Durum:** Kabul edildi
+- **Bağlam:** Tek bir varsayılan hem basit match/mismatch kipine (eşleşme +2)
+  hem BLOSUM62'ye hizmet edemez; aralarında bir büyüklük mertebesi fark vardır.
+  BLOSUM62'de köşegen dışı skorlar -4 ile +3 arasında değişir; kimyasal olarak
+  benzer kalıntı çiftleri (Y/F, R/K, N/D) sıfır veya pozitif skorlanır.
+  Doğrusal modda -1'lik bir boşluk cezası, ikame skorlarının büyük bölümünden
+  ucuzdur.
+  Hizalayıcı bu durumda -1 ödeyip ileride yüksek skorlu bir eşleşme (ör.
+  W-W = 11) yakalamayı her zaman kârlı bulur ve delik deşik ama yüksek skorlu
+  hizalamalar üretir. Bu sessiz bir hatadır: skor makul görünür, testler geçer,
+  çıktı yanlıştır.
+- **Karar:** `DEFAULT_GAP_PENALTIES` tablosu üzerinden matris ve moda göre
+  çözümleme.
+- **Gerekçe:** Değerler BLAST (BLOSUM62 için 11/1, bu projenin sözleşmesinde
+  -12/-1) ve EMBOSS (EDNAFULL için -10/-1) varsayılanlarından alınmıştır.
+  Doğrusal cezalar kabaca eşleşme ödülü büyüklüğünde seçilmiştir; böylece
+  boşluk açıp bir eşleşme kovalamanın net getirisi şema ailesine göre değişir.
+  Nükleotit ve basit şemalarda doğrusal ceza bilinçli olarak eşleşme ödülüne
+  eşitlenmiştir (EDNAFULL: -5'e karşı +5, basit kip: -2'ye karşı +2),
+  dolayısıyla boşluk açıp bir eşleşme kovalamanın net getirisi tam sıfırdır;
+  boşluk ne teşvik edilir ne cezalandırılır, yalnızca gerçekten gerekli
+  olduğunda açılır. İkame matrislerinde ise getiri tipik eşleşme için
+  negatiftir: BLOSUM62'de köşegen ortalaması +5,8 iken doğrusal ceza -8'dir.
+  Yüksek skorlu nadir kalıntılar (W = 11, C = 9) istisnadır; orada tek bir
+  boşluk net pozitif getirebilir. Bu kabul edilebilir, hatta istenen
+  davranıştır: gerçekten korunmuş bir triptofan bir boşluğa değer.
+- **Sonuçlar:** Kullanıcı arayüzden her zaman geçersiz kılabilir, varsayılanlar
+  yalnızca ön değerdir. Tamsayı kısıtı nedeniyle EMBOSS'un 0.5'lik uzatma
+  cezası 1'e yuvarlanmıştır.
+- **Değerlendirilen alternatifler:** Tek sabit varsayılan (yukarıdaki nedenle
+  elendi), varsayılan vermemek ve kullanıcının her zaman girmesi
+  (kullanılabilirlik kaybı; acemi kullanıcı makul değeri bilemez).
+
+#### Boşluk maliyeti sözleşmesi
+
+İki araç ailesi boşluk maliyetini farklı hesaplar. BLAST: `open + extend * L`.
+Bu projede kullanılan Gotoh biçimi: `open + extend * (L-1)`. Aynı sayısal
+parametreler iki sistemde farklı maliyet üretir; tek karakterlik bir boşluk
+BLAST'ta 12 iken bizim formülde 11 olurdu. Bu nedenle BLOSUM62 için BLAST'ın
+11/1 değerleri tabloya 12/1 olarak alınmıştır. Literatürden parametre
+aktarırken sözleşmenin kontrol edilmesi gerekir; aksi halde aynı isimli
+parametreler sessizce farklı davranır.
