@@ -134,7 +134,7 @@ class AlignmentResult:
     seq1_end: int
     seq2_start: int
     seq2_end: int
-    score_matrix: list[list[int]] | None = None
+    score_matrix: list[list[float]] | None = None
     traceback_path: list[tuple[int, int]] = field(default_factory=list)
     elapsed_ms: float = 0.0
     cells_computed: int = 0
