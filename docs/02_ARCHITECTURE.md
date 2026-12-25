@@ -458,3 +458,64 @@ BLAST'ta 12 iken bizim formülde 11 olurdu. Bu nedenle BLOSUM62 için BLAST'ın
 11/1 değerleri tabloya 12/1 olarak alınmıştır. Literatürden parametre
 aktarırken sözleşmenin kontrol edilmesi gerekir; aksi halde aynı isimli
 parametreler sessizce farklı davranır.
+
+---
+
+### ADR-08: Afin modelde karşıt yönlü bitişik boşluklara izin verilir
+
+- **Durum:** Kabul edildi
+- **Bağlam:** Durbin ve ark. (*Biological Sequence Analysis*, 1998, bölüm 2.4)
+  afin hizalamayı üç durumlu biçimde sunar; bu standart biçim `Ix` ile `Iy`
+  arasındaki doğrudan geçişleri dışarıda bırakır. Kitabın bu kısıtı hangi koşul
+  altında güvenli saydığı bu çalışmada birincil kaynaktan doğrulanamamıştır;
+  aşağıdaki koşul doğrudan skorlama modelinden türetilmiştir. Uygulama ilk
+  olarak bu sade biçimde yazıldı.
+- **Bulgu:** Bu sadeleştirmenin geçerliliği skorlama parametrelerine bağlıdır
+  ve koşul tam olarak türetilebilir. Karşıt yönlü iki bitişik boşluğun birer
+  kalıntısı yerine köşegen adımı (`a_i` ile `b_j`'yi hizalamak, skor `s(a,b)`)
+  koymak, her boşluğu bir birim kısaltır. Birim uzunluktaki bir boşluk bu işlemle
+  `gap_open`, daha uzun bir boşluk `gap_extend` kazandırır. İki birim boşluk
+  `2 * gap_open > s(a,b)` olduğunda, iki uzun boşluk ise
+  `2 * gap_extend > s(a,b)` olduğunda köşegen adımını kesinlikle yener.
+  `gap_open <= gap_extend` iken ikinci koşul daha kolay sağlanır. Dolayısıyla
+  kısıtlı biçim her dizi çifti için ancak ve ancak tüm kalıntı çiftlerinde
+  `min s(a,b) >= 2 * gap_extend` ise yeterlidir.
+
+  Bu koşul projenin BLOSUM62 ve EDNAFULL varsayılanlarında sağlanmaz:
+  `min s(a,b) = -4` iken `2 * gap_extend = -2`'dir. Örneğin BLOSUM62 (-12/-1)
+  ile 20 `G` ve 20 `I` hizalandığında kısıtlı biçim -64, genel biçim ve
+  Biopython -62 verir. Kullanıcı boşluk cezalarını arayüzden serbestçe
+  seçebildiği için koşul zaten garanti edilemez; bu nedenle genel biçim
+  uygulanmıştır.
+- **Kanıt:** Kısıtlı biçimle test paketinde 27 başarısızlık gözlendi. 13'ü
+  doğrusala indirgenme değişmezi (`gap_open == gap_extend` iken afin skorun
+  Needleman-Wunsch skoruna eşit olması gerekir), 13'ü Biopython
+  `PairwiseAligner` karşılaştırması, 1'i elle kurulmuş bir örnek.
+- **Karar:** Boşluk matrislerine karşıt durumdan geçiş terimleri eklendi:
+
+  ```
+  Ix(i,j) = max( M(i-1,j) + open, Ix(i-1,j) + extend, Iy(i-1,j) + open )
+  Iy(i,j) = max( M(i,j-1) + open, Iy(i,j-1) + extend, Ix(i,j-1) + open )
+  ```
+
+- **Gerekçe:**
+  1. **Afin modelin tanımına uygunluk.** Model, bir dizideki her maksimal boşluk
+     dizisinin kendi açma cezasını ödemesini öngörür. Karşıt yönlü bitişik iki
+     boşluk iki ayrı boşluktur; genişletilmiş biçim tam olarak bunu hesaplar.
+  2. **Değişmez korunur.** `gap_open == gap_extend` olduğunda afin maliyet
+     `g * L`'ye indirgenir ve doğrusal modelle çakışmak zorundadır. Bu eşitlik
+     yalnızca genişletilmiş biçimde her skorlama şemasında sağlanır.
+  3. **Referans uygulamayla uyum.** Biopython `PairwiseAligner` da bu geçişlere
+     izin verir; oracle karşılaştırması yalnızca genişletilmiş biçimde geçer.
+  4. **Sözleşme tutarlılığı.** Durbin'in boşluk maliyeti gösterimi
+     `γ(g) = -d - (g-1)e` olup bu projenin sözleşmesiyle
+     (`gap_open + gap_extend * (L-1)`) aynıdır. ADR-07'de belirtildiği gibi BLAST
+     farklı bir sözleşme kullanır; parametre aktarımında bu fark gözetilmiştir.
+- **Sonuçlar:** `Ix` ve `Iy`'nin her biri iki yerine üç geçiş değerlendirir; iki
+  boşluk matrisi toplamda dört yerine altı geçiş değerlendirir. Zaman
+  karmaşıklığı O(nm) olarak kalır, sabit çarpan ihmal edilebilir ölçüde artar.
+  Ders kitabındaki sade sunumdan ayrılındığı için `gotoh.py` docstring'inde bu
+  fark açıkça belirtilmiştir.
+- **Değerlendirilen alternatifler:** Kısıtlı biçimi korumak (yanlış sonuç
+  ürettiği için elendi). Kısıtlı biçimle hizalayıp sonradan bitişik boşlukları
+  birleştirmek (ek karmaşıklık, doğruluk kazancı yok).
