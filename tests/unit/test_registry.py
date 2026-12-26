@@ -7,6 +7,7 @@ import pytest
 from seqlab.algorithms import ALIGNERS, align
 from seqlab.algorithms.gotoh import align_affine
 from seqlab.algorithms.needleman import align_global
+from seqlab.algorithms.seed_extend import align_seed_extend
 from seqlab.algorithms.smith import align_local
 from seqlab.core.types import AlignmentMode, ScoringScheme
 
@@ -19,6 +20,7 @@ _CASES = [
     (AlignmentMode.LOCAL, "Smith-Waterman", lambda a, b, s: align_local(a, b, s)),
     (AlignmentMode.GLOBAL_AFFINE, "Gotoh", lambda a, b, s: align_affine(a, b, s, local=False)),
     (AlignmentMode.LOCAL_AFFINE, "Gotoh", lambda a, b, s: align_affine(a, b, s, local=True)),
+    (AlignmentMode.SEED_EXTEND, "Seed-and-Extend", lambda a, b, s: align_seed_extend(a, b, s)),
 ]
 
 
@@ -39,11 +41,6 @@ def test_secenekler_aktarilir(mode: AlignmentMode) -> None:
 
 def test_tum_modlar_kayitli() -> None:
     assert set(ALIGNERS) == set(AlignmentMode)
-
-
-def test_seed_extend_henuz_yok() -> None:
-    with pytest.raises(NotImplementedError, match="henüz uygulanmadı"):
-        align(AlignmentMode.SEED_EXTEND, SEQ1, SEQ2, SCHEME)
 
 
 def test_bilinmeyen_mod() -> None:
