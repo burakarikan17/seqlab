@@ -27,11 +27,11 @@ veritabanı veya HTTP istemcisi kurmadan çalışır.
 |---|---|---|
 | `test_matrices.py` | BLOSUM62/PAM250 simetrisi, bilinen değerler (W/W=11, C/C=12), bilinmeyen matris hatası | Elle girilen matris verisinde tek karakterlik kayma tüm skorları bozar; bu testler onu anında yakalar |
 | `test_sequence.py` | FASTA ayrıştırma (tek/çok kayıt, başlıksız), alfabe tespiti, geçersiz karakter reddi, GC%, ters tümleyen | Kullanıcı girdisi en kirli yüzeydir |
-| `test_needleman.py` | Ders kitabı örnekleri, özdeş diziler, boş dizi, tek karakter, geri izleme yolu sürekliliği | Temel algoritma |
-| `test_smith.py` | Kanonik örnek (`GGTTGACTA`/`TGTTACGG` → 13), skorun asla negatif olmaması, alt dizi konum doğruluğu | Yerel hizalamanın sıfır tabanı ve başlangıç indeksi klasik hata kaynağı |
-| `test_gotoh.py` | Afin ceza aritmetiği (uzun tek boşluk < çok kısa boşluk), `gap_open == gap_extend` iken doğrusal modelle aynı sonuç | Afin modelin tanımlayıcı davranışı |
+| `test_needleman.py` | Ders kitabı örnekleri, özdeş diziler, boş dizi, tek karakter, geri izleme yolu sürekliliği; Biopython oracle karşılaştırması dahil | Temel algoritma |
+| `test_smith.py` | Kanonik örnek (`GGTTGACTA`/`TGTTACGG` → 13), skorun asla negatif olmaması, alt dizi konum doğruluğu; Biopython oracle karşılaştırması dahil | Yerel hizalamanın sıfır tabanı ve başlangıç indeksi klasik hata kaynağı |
+| `test_gotoh.py` | Afin ceza aritmetiği (uzun tek boşluk < çok kısa boşluk), `gap_open == gap_extend` iken doğrusal modelle aynı sonuç; Biopython oracle karşılaştırması dahil | Afin modelin tanımlayıcı davranışı |
 | `test_seed_extend.py` | k-mer indeksi doğruluğu, tohum bulma, köşegen zincirleme, ortak k-mer yokken boş sonuç | Heuristiğin duyarlılık sınırı |
-| `test_alignment_correctness.py` | **Biopython oracle karşılaştırması** — 50 rastgele dizi çifti, sabit tohum | Sıfırdan yazılan algoritmaların doğruluk kanıtı (ADR-03) |
+| `test_project_structure.py` (`tests/` kökünde) | Teslim sözleşmesi ve zorunlu dizin yapısı doğrulaması | Ödev otomatik değerlendirme hattıyla okunur; yapı bozulursa teslim geçersiz sayılabilir |
 
 ### Katman 2 — Entegrasyon testleri (`tests/integration/`)
 
@@ -77,8 +77,8 @@ pytest --cov=src/seqlab --cov-report=term-missing --cov-report=html
 # Yalnızca hızlı birim testleri (veritabanısız)
 pytest tests/unit -q
 
-# Yalnızca oracle karşılaştırması
-pytest tests/unit/test_alignment_correctness.py -v
+# Yalnızca oracle karşılaştırmaları (@pytest.mark.oracle işaretçisiyle seçilir)
+pytest -m oracle -v
 
 # Linter ve biçim denetimi
 ruff check src tests
@@ -152,13 +152,44 @@ Benchmark uç noktasının çıktısı — teorik O(nm) beklentisiyle karşıla�
 >
 > **Gözlenen:** `[DOLDUR]`
 
+### PRD kabul ölçütleriyle karşılaştırma
+
+| Ölçüm | Sonuç | PRD kabul ölçütü | Durum |
+|---|---|---|---|
+| 1000×1000 protein çifti, global (Needleman-Wunsch) | yaklaşık 0,4 s | 10 s altında | Karşılandı |
+| 1000×1000 protein çifti, global afin (Gotoh) | yaklaşık 1,1 s | 10 s altında | Karşılandı |
+| 2000×2000 çift, heuristik modun tam DP'ye göre hücre tasarrufu | 60,9 kat daha az | En az 5 kat | Karşılandı |
+
 ### Heuristik hız/duyarlılık ödünleşimi
 
-| Uzunluk | Tam DP hücre | Seed-extend hücre | Hızlanma | Skor oranı (heuristik/optimal) |
-|---|---|---|---|---|
-| 500 | 250 000 | `[DOLDUR]` | `[DOLDUR]` | `[DOLDUR]` |
-| 1000 | 1 000 000 | `[DOLDUR]` | `[DOLDUR]` | `[DOLDUR]` |
-| 2000 | 4 000 000 | `[DOLDUR]` | `[DOLDUR]` | `[DOLDUR]` |
+Ölçüm koşulları: BLOSUM62, doğrusal boşluk cezası -8, `k=3`, `band_width=16`.
+Her satır 5 sabit tohumun ortalamasıdır. İkinci dizi, birincinin %10 ikame ve
+%1 küçük indel içeren kopyasıdır.
+
+| Uzunluk | Tam DP hücre | Seed-extend hücre | Hızlanma | Skor oranı (heuristik/optimal) | Süre (tam → heuristik) |
+|---|---|---|---|---|---|
+| 500 | 250 500 | 16 239 | 15,4× | 1,000 | 97 → 8 ms |
+| 1000 | 999 400 | 32 714 | 30,5× | 1,000 | 412 → 18 ms |
+| 2000 | 4 003 600 | 65 753 | 60,9× | 1,000 | 1637 → 37 ms |
+
+Skor oranının (heuristik/optimal) senaryoya göre değişimi:
+
+| Senaryo | 500 | 1000 | 2000 |
+|---|---|---|---|
+| Yalnızca %10 ikame | 1,000 | 1,000 | 1,000 |
+| %10 ikame + ortada 50 kalıntılık ekleme | 0,612 | 0,549 | 0,524 |
+| İlgisiz rastgele diziler | 0,773 | 0,683 | 0,689 |
+
+Birinci tablo tek başına yanıltıcıdır: yalnızca ikame ve küçük, dengeli indel
+içeren dizilerde heuristik optimali birebir bulur, çünkü optimal hizalama
+seçilen köşegenin şeridi içinde kalır. Ortada 50 kalıntılık bir ekleme olduğunda
+optimal hizalama 50 birim uzaktaki ikinci bir köşegene kayar; `band_width = 16`
+bu köşegene erişemez ve eklemenin yalnızca bir yanındaki bölge hizalanır. Skor
+oranının yaklaşık 0,5 çıkması rastgele bir bozulma değil, bu mekanizmanın
+doğrudan sonucudur; ölçümün tahmin edilen davranışla örtüşmesi uygulamanın
+tasarlandığı gibi çalıştığını gösterir. Üçüncü satır (ilgisiz diziler) sınırlı
+bilgi taşır, çünkü orada hem optimal hem heuristik skor gürültü seviyesindedir
+ve oran anlamlı bir duyarlılık ölçüsü değildir.
 
 ## Bilinen Kısıtlar
 
@@ -166,7 +197,11 @@ Benchmark uç noktasının çıktısı — teorik O(nm) beklentisiyle karşıla�
 |---|---|---|---|
 | 1 | Dizi uzunluğu 5000 ile sınırlı | Tam kromozom analizi yapılamaz | Hirschberg + akışlı işleme (v2) |
 | 2 | DP matrisi yalnızca ≤200×200 görselleştirilir | Uzun dizilerde görsel yok | Matris örnekleme / yakınlaştırma (v2) |
-| 3 | Seed-extend tek köşegen bandı seçer | Çoklu domain içeren dizilerde ikincil hizalamalar kaçırılır | Çoklu bant + HSP birleştirme (v2) |
+| 3 | Seed-extend tek köşegen bandı seçer (`band_width = 16`) | Bant genişliğini aşan bir indel bant dışına çıkar; ortadaki 50 kalıntılık eklemede skorun yaklaşık yarısı kaybedilir (ölçülen oran 0,52–0,61). Çoklu domain içeren dizilerde ikincil hizalamalar kaçırılır | Çoklu bant + HSP birleştirme (v2) |
 | 4 | Tarayıcı otomasyon testi yok | Arayüz regresyonları elle yakalanır | Playwright (v2) |
 | 5 | Ücretsiz barındırma uyku modu | İlk istek 30–60 sn sürer | Ücretli katman veya uyanık tutma işi |
-| 6 | `[DOLDUR: geliştirme sırasında bulduklarınız]` | | |
+| 6 | Yerel hizalamada yalnızca tek bir optimal hizalama raporlanır; eşitlikler satır sırasına göre çözülür | Diğer eşdeğer veya ikincil bölgeler görünmez; gerçek BLAST birden çok HSP döndürür | Çoklu HSP raporlama (v2) |
+| 7 | Tür tespiti yalnızca A, C, G içeren kısa peptitleri nükleotit dizisi olarak sınıflandırır | Yanlış alfabe ve skorlama matrisi seçilebilir | Kullanıcının türü elle seçebilmesi |
+| 8 | Protein alfabesinde U (selenosistein), O (pirrolizin) ve J kabul edilmez | Bu kalıntıları içeren diziler reddedilir; BLOSUM62 ve PAM250'de karşılıkları yoktur | Girdide X ile değiştirme |
+| 9 | Heuristik modda tohum bulunamazsa boş hizalama döner | `speedup_ratio` tanımsızdır (`None`); tam DP sıfırdan büyük skor bulabilir | Tam DP'ye geri düşme (v2) |
+| 10 | `[DOLDUR: geliştirme sırasında bulduklarınız]` | | |

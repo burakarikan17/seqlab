@@ -7,6 +7,7 @@ from typing import Any
 
 from seqlab.algorithms.gotoh import align_affine
 from seqlab.algorithms.needleman import align_global
+from seqlab.algorithms.seed_extend import align_seed_extend
 from seqlab.algorithms.smith import align_local
 from seqlab.core.types import AlignmentMode, AlignmentResult, ScoringScheme
 
@@ -25,18 +26,12 @@ def _align_local_affine(
     return align_affine(seq1, seq2, scheme, local=True, keep_matrix=keep_matrix)
 
 
-def _align_seed_extend(
-    seq1: str, seq2: str, scheme: ScoringScheme, *, keep_matrix: bool = True
-) -> AlignmentResult:
-    raise NotImplementedError("k-mer tohumlamalı hizalama (seed_extend) henüz uygulanmadı.")
-
-
 ALIGNERS: dict[AlignmentMode, AlignerFn] = {
     AlignmentMode.GLOBAL: align_global,
     AlignmentMode.LOCAL: align_local,
     AlignmentMode.GLOBAL_AFFINE: _align_global_affine,
     AlignmentMode.LOCAL_AFFINE: _align_local_affine,
-    AlignmentMode.SEED_EXTEND: _align_seed_extend,
+    AlignmentMode.SEED_EXTEND: align_seed_extend,
 }
 
 
@@ -61,7 +56,6 @@ def align(
 
     Raises:
         ValueError: Mod bilinmiyorsa.
-        NotImplementedError: Mod henüz uygulanmadıysa.
     """
     aligner = ALIGNERS.get(mode)
     if aligner is None:
