@@ -68,8 +68,12 @@ Canlı URL üzerinde elle yürütülen ve demo videosunda gösterilen senaryolar
 # Geliştirme bağımlılıkları
 pip install -r requirements-dev.txt
 
-# Tüm test paketi
+# Günlük koşum ('slow' işaretli testler hariç)
 pytest
+
+# Yavaş testler dahil tüm paket (CI bunu koşar)
+pytest -m "slow or not slow"
+# veya: pytest --override-ini addopts=""
 
 # Kapsam raporuyla
 pytest --cov=src/seqlab --cov-report=term-missing --cov-report=html
@@ -204,4 +208,7 @@ ve oran anlamlı bir duyarlılık ölçüsü değildir.
 | 7 | Tür tespiti yalnızca A, C, G içeren kısa peptitleri nükleotit dizisi olarak sınıflandırır | Yanlış alfabe ve skorlama matrisi seçilebilir | Kullanıcının türü elle seçebilmesi |
 | 8 | Protein alfabesinde U (selenosistein), O (pirrolizin) ve J kabul edilmez | Bu kalıntıları içeren diziler reddedilir; BLOSUM62 ve PAM250'de karşılıkları yoktur | Girdide X ile değiştirme |
 | 9 | Heuristik modda tohum bulunamazsa boş hizalama döner | `speedup_ratio` tanımsızdır (`None`); tam DP sıfırdan büyük skor bulabilir | Tam DP'ye geri düşme (v2) |
-| 10 | `[DOLDUR: geliştirme sırasında bulduklarınız]` | | |
+| 10 | Analiz bağlantısını elde eden herkes içeriğini görebilir (ADR-09) | Paylaşım geri alınamaz; dizilere bağlantıyı bilen herkes erişir | İptal edilebilir paylaşım belirteci (v2) |
+| 11 | Afin modlarda pratik üst sınır yaklaşık 3160 × 3160'tır (ADR-10) | Daha uzun afin istekler `413` alır | Doğrusal moda geçme; bellek ve süre açısından daha verimli uygulama (v2) |
+| 12 | Büyük hizalama ve benchmark koşumları toplamda aynı anda ikiyle sınırlıdır (süreç içi) | Fazla istek `429` alır; yalnızca tek işçiyle geçerlidir | İş kuyruğu (v2) |
+| 13 | `[DOLDUR: geliştirme sırasında bulduklarınız]` | | |

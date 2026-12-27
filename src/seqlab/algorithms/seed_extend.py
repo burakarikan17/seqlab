@@ -21,10 +21,11 @@ Bu modül BLAST'ın sadeleştirilmiş bir biçimidir: tek köşegen genişletili
 Şerit dışındaki hücreler 0 kabul edilir; ``d`` seçilen köşegendir.
 
 Beklenen karmaşıklık (sabit k, ``w = band_width``, ``S`` tohum sayısı): tohumlama
-O(n + m + S), zincirleme O(S log S), genişletme O(n w). Rastgele dizilerde
-``S ≈ nm / |Σ|^k`` olduğundan küçük alfabe ve küçük k için tohum aşaması hâlâ
-karesel büyür. Bellek O(S + n w + m); ``keep_matrix=True`` görselleştirme için
-O(nm) matris ayırır.
+O(n + m + S), zincirleme O(S + D log D) (``D <= n + m`` köşegen sayısı),
+genişletme O(n w). Rastgele dizilerde ``S ≈ nm / |Σ|^k`` olduğundan küçük alfabe
+ve küçük k için tohum aşamasının süresi hâlâ karesel büyür. Tohumlar saklanmadığı
+için bellek O(n w + m + n); ``keep_matrix=True`` görselleştirme için O(nm) matris
+ayırır.
 
 Ödünleşim: hız, duyarlılık (sensitivity) karşılığında kazanılır. k büyüdükçe
 tohum sayısı azalır ve tohumlama/zincirleme hızlanır, ama uzak homologları
@@ -35,6 +36,7 @@ aşmaz.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from time import perf_counter
 
 from seqlab.algorithms.scoring import (
@@ -77,8 +79,11 @@ def build_kmer_index(sequence: str, k: int) -> dict[str, list[int]]:
     return index
 
 
-def find_seeds(seq1: str, seq2: str, k: int) -> list[tuple[int, int]]:
-    """İki dizideki ortak k-mer'lerin konum çiftlerini bulur.
+def find_seeds(seq1: str, seq2: str, k: int) -> Iterator[tuple[int, int]]:
+    """İki dizideki ortak k-mer'lerin konum çiftlerini tembel olarak üretir.
+
+    Tekrarlı dizilerde çift sayısı ``n * m``'ye yaklaşır; bu yüzden liste
+    kurulmaz. Ek bellek yalnızca ``seq2`` indeksidir, O(m).
 
     Args:
         seq1: Birinci dizi.
@@ -86,42 +91,52 @@ def find_seeds(seq1: str, seq2: str, k: int) -> list[tuple[int, int]]:
         k: k-mer uzunluğu.
 
     Returns:
-        ``(i, j)`` çiftleri; dizilerden biri k'dan kısaysa boş liste.
+        ``(i, j)`` çiftlerini ``i`` artan (eşit ``i``'de ``j`` artan) sırada veren
+        üreteç; dizilerden biri k'dan kısaysa boştur.
 
     Raises:
-        ValueError: ``k`` pozitif değilse.
+        ValueError: ``k`` pozitif değilse (çağrı anında).
     """
     if k <= 0:
         raise ValueError("k pozitif bir tamsayı olmalıdır.")
-    if k > min(len(seq1), len(seq2)):
-        return []
-    index = build_kmer_index(seq2, k)
-    return [(i, j) for i in range(len(seq1) - k + 1) for j in index.get(seq1[i : i + k], ())]
+    index = build_kmer_index(seq2, k) if k <= len(seq2) else {}
+    return ((i, j) for i in range(len(seq1) - k + 1) for j in index.get(seq1[i : i + k], ()))
 
 
-def chain_seeds(seeds: list[tuple[int, int]], k: int) -> list[tuple[int, int, int]]:
+def chain_seeds(seeds: Iterable[tuple[int, int]], k: int) -> list[tuple[int, int, int]]:
     """Tohumları köşegene göre gruplar.
 
+    Girdi bir kez tüketilir ve köşegen başına yalnızca üç sayı tutulur, yani bellek
+    tohum sayısından bağımsız olarak O(n + m)'dir.
+
     Args:
-        seeds: ``(i, j)`` tohum konumları.
+        seeds: ``(i, j)`` tohum konumları; aynı köşegendekiler ``i`` artan sırada
+            gelmelidir (:func:`find_seeds` bunu sağlar).
         k: k-mer uzunluğu.
 
     Returns:
         ``(köşegen, tohum_sayısı, kapsanan_kalıntı)`` üçlüleri; kapsamaya, sonra
         tohum sayısına göre azalan, eşitlikte köşegene göre artan sırada.
         Örtüşen tohumların ortak kalıntıları bir kez sayılır.
-    """
-    diagonals: dict[int, list[int]] = {}
-    for i, j in seeds:
-        diagonals.setdefault(i - j, []).append(i)
 
-    chains = []
-    for diagonal, starts in diagonals.items():
-        covered = end = 0
-        for start in sorted(starts):
-            covered += start + k - max(start, end)
-            end = start + k
-        chains.append((diagonal, len(starts), covered))
+    Raises:
+        ValueError: Bir köşegendeki tohumlar artan sırada değilse.
+    """
+    # köşegen -> [tohum_sayısı, kapsanan_toplam, son_kapsanan_bitiş]
+    states: dict[int, list[int]] = {}
+    for i, j in seeds:
+        state = states.get(i - j)
+        if state is None:
+            states[i - j] = [1, k, i + k]
+            continue
+        end = i + k
+        if end < state[2]:
+            raise ValueError("Aynı köşegendeki tohumlar i artan sırada verilmelidir.")
+        state[0] += 1
+        state[1] += end - max(i, state[2])
+        state[2] = end
+
+    chains = [(diagonal, count, covered) for diagonal, (count, covered, _) in states.items()]
     chains.sort(key=lambda chain: (-chain[2], -chain[1], chain[0]))
     return chains
 
@@ -164,8 +179,8 @@ def align_seed_extend(
     scorer = Scorer(scheme)
     score_of = scorer.score
 
-    seeds = find_seeds(seq1, seq2, k)
-    chains = chain_seeds(seeds, k)
+    chains = chain_seeds(find_seeds(seq1, seq2, k), k)
+    seed_count = sum(count for _, count, _ in chains)
     diagonal = chains[0][0] if chains else None
     # Köşegen uçtaysa +-max(n, m) matrisi örtmeye yetmez; n + m her zaman yeter.
     reach = n + m if band_width >= max(n, m) else band_width
@@ -256,7 +271,7 @@ def align_seed_extend(
             "gap_model": "linear",
             "k": k,
             "band_width": band_width,
-            "seed_count": len(seeds),
+            "seed_count": seed_count,
             "band_count": len(chains),
             "chosen_diagonal": diagonal,
             "full_dp_cells": n * m,

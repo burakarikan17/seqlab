@@ -83,6 +83,10 @@ hesabın her adımını görünür kılar ve algoritmaların ampirik maliyetini 
   hemoglobin, p53 vb.) birini tek tıkla yüklemek istiyorum; böylece
   aracı denemek için dizi aramak zorunda kalmam.
 
+- **US-11** — Bir öğretim elemanı olarak, bir analizin bağlantısını paylaşmak
+  istiyorum; böylece derste öğrenciler aynı sonucu kendi tarayıcılarında
+  açabilir.
+
 ## MVP Kapsamı
 
 4–5 haftada (bu projede 7 günde) canlıya alınacak özellikler:
@@ -102,6 +106,7 @@ hesabın her adımını görünür kılar ve algoritmaların ampirik maliyetini 
 | 11 | Analiz geçmişi (PostgreSQL'de kalıcı) | US-09 |
 | 12 | Örnek dizi kütüphanesi | US-10 |
 | 13 | OpenAPI şemalı REST API | Geliştirici |
+| 14 | Bağlantıyla analiz paylaşımı | US-11 |
 
 ### Kabul ölçütleri (MVP "bitti" tanımı)
 

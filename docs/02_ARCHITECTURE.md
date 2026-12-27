@@ -230,7 +230,8 @@ Tüm hatalar `application/problem+json` benzeri tek biçimde döner:
 |---|---|
 | `400` | Geçersiz dizi, bilinmeyen matris, tutarsız parametre |
 | `404` | Analiz bulunamadı |
-| `413` | Dizi uzunluk sınırını aşıyor (>5000) |
+| `413` | Dizi uzunluk sınırını (>5000) veya etkin hücre tavanını aşıyor (ADR-10) |
+| `429` | Ağır istek havuzu dolu veya başka bir benchmark çalışıyor; `Retry-After` başlığı döner |
 | `422` | Pydantic şema ihlali |
 | `500` | Beklenmeyen hata (`request_id` ile loglanır) |
 
@@ -272,6 +273,31 @@ Content-Type: application/json
   "traceback_path": [[0,0],[1,1],"..."]
 }
 ```
+
+### Sözleşme ayrıntıları
+
+- **Oturum:** istemci `X-Session-Token` başlığını gönderir; yoksa sunucu üretir ve
+  yanıt başlığında döndürür. Listeleme ve silme bu belirteçle sınırlanır; başka
+  oturumun analizini silme isteği `404` döner. Tek analiz okuma belirteç
+  istemez (ADR-09).
+- **Benchmark:** istek `{"modes": [...], "lengths": [...], "repetitions": 3,
+  "seed": 42}`; yanıt `{lengths, repetitions, seed, series: [{mode, points:
+  [{length, mean_elapsed_ms, stddev_ms, cells_computed, cells_per_ms}]}]}`.
+  Sınırlar `BENCHMARK_MAX_*` değişkenleriyle ayarlanır (aşım `400`); toplam etkin
+  hücre tavanı `MAX_EFFECTIVE_CELLS`'tir (aşım `413`). Her koşum, büyük
+  hizalamalarla ortak `MAX_CONCURRENT_HEAVY_REQUESTS` havuzundan bir yer alır.
+  Aynı anda tek benchmark çalışır. Havuz doluysa veya benchmark sürüyorsa `429`.
+- **İstek kimliği:** her yanıt `X-Request-ID` başlığı taşır.
+- **İsteğe bağlı istek alanları:** `sequence_type` (verilmezse iki diziden tek tür
+  tespit edilir), `scoring.match_score`, `scoring.mismatch_score`.
+- **Örnekte gösterilmeyen yanıt alanları:** `sequence_type`, `scoring`, `metadata`;
+  `alignment.seq1_start/end`, `seq2_start/end`; `statistics.gap_percentage`,
+  `match_count`, `mismatch_count`, `seq1_coverage`, `seq2_coverage`;
+  `matrix.reason`.
+- **Boyut sınırı:** dizilerden biri `MAX_MATRIX_DIMENSION` (200) karakterden
+  uzunsa `matrix.included` `false` ve `traceback_path` `null` döner.
+- **Kayıtlı analiz:** DP matrisi ve geri izleme yolu saklanmadığından
+  `GET /api/v1/analyses/{id}` yanıtında bulunmaz.
 
 ## Mimari Kararlar (ADR)
 
@@ -371,7 +397,8 @@ Content-Type: application/json
      kullanıcıya görünen bir fayda sağlamaz.
 - **Sonuçlar:** 5000 karakter üstü girdi `413` ile reddedilir. 200×200 üstü
   hizalamalarda matris alanı `"included": false` döner ve arayüz
-  "matris görselleştirme bu boyutta devre dışı" uyarısı gösterir.
+  "matris görselleştirme bu boyutta devre dışı" uyarısı gösterir. Bellek tahmini ADR-10'da ölçümle
+  doğrulanmıştır; hesaplama yükü orada ayrıca sınırlanmıştır.
 - **Değerlendirilen alternatifler:** Hirschberg (ürün değerini yok eder),
   matrisi diske yazmak (G/Ç darboğazı, kalıcılık sorunu).
 
@@ -519,3 +546,71 @@ parametreler sessizce farklı davranır.
 - **Değerlendirilen alternatifler:** Kısıtlı biçimi korumak (yanlış sonuç
   ürettiği için elendi). Kısıtlı biçimle hizalayıp sonradan bitişik boşlukları
   birleştirmek (ek karmaşıklık, doğruluk kazancı yok).
+
+---
+
+### ADR-09: Analizlerde okuma herkese açık, yazma ve listeleme oturuma bağlı
+
+- **Durum:** Kabul edildi
+- **Bağlam:** Analizler kimliksiz oturum belirteçlerine bağlanır. PRD hem
+  kullanıcının kendi geçmişini görmesini (US-09) hem bir analizin bağlantısının
+  paylaşılabilmesini (US-11) ister. Bu iki istek aynı erişim kuralıyla
+  karşılanamaz: tam sahiplik denetimi paylaşımı imkânsız kılar, denetimsiz
+  erişim ise kullanıcının geçmişini herkese açar.
+- **Karar:** Tek bir analizin okunması yalnızca kimliğini (UUID) bilmeyi
+  gerektirir. Listeleme ve silme oturum belirteci ister.
+- **Gerekçe:** UUID tahmin edilemez olduğundan kimlik fiilen bir paylaşım
+  anahtarıdır; bu, bağlantı tabanlı paylaşımın yaygın kalıbıdır. Listeleme
+  oturuma bağlı kaldığı için bir kullanıcının geçmişi bütün olarak başkasına
+  açılmaz. Silmenin sahibe bağlı kalması, bağlantıyı ele geçirenin veri yok
+  etmesini engeller.
+- **Sonuçlar:** Bağlantıyı elde eden herkes o analizdeki dizileri görebilir.
+  Kullanıcıların gizli veri yapıştırmaması gerektiği arayüzde belirtilmelidir.
+  Kimlik doğrulama MVP kapsamı dışındadır, dolayısıyla paylaşımı geri alma
+  (bağlantıyı iptal etme) özelliği yoktur.
+- **Değerlendirilen alternatifler:** Tam sahiplik denetimi (US-11
+  karşılanmazdı). Ayrı bir paylaşım belirteci üretmek (iptal edilebilirlik
+  kazandırırdı, ancak MVP için ek tablo ve arayüz gerektirir; v2'ye bırakıldı).
+
+---
+
+### ADR-10: Herkese açık hesaplama uç noktaları kaynak sınırlıdır
+
+- **Durum:** Kabul edildi
+- **Bağlam:** `/api/v1/align` ve `/api/v1/benchmark` kimlik doğrulaması olmadan
+  O(nm) iş yapar. Uygulama 512 MB bellekli ücretsiz bir barındırma katmanında
+  tek süreç olarak çalışır. Ölçüm (5000 x 5000, `keep_matrix=False`, geliştirme
+  makinesi): Needleman-Wunsch 8,7 saniye ve 26 MB ek bellek; Gotoh 21,1 saniye
+  ve 76 MB ek bellek. Boş FastAPI uygulaması tek başına 76 MB kullanmaktadır.
+  Skor matrisleri satır bazlı tutulduğundan belleği belirleyen etken geri izleme
+  yön matrisleridir: Needleman-Wunsch'ta hücre başına 1 bayt, Gotoh'ta 3 bayt.
+  Üretim ortamının işlemcisi geliştirme makinesinden zayıf olduğundan süreler
+  orada daha uzundur.
+- **Karar:** Tek bir etkin hücre tavanı (30 milyon) her iki uç noktaya da
+  uygulanır. Etkin hücre, afin modlarda `3 * n * m`, diğerlerinde `n * m`'dir.
+  Tavanı aşan istekler hesaplama başlamadan `413` ile reddedilir. Ayrıca
+  4 milyon etkin hücreyi aşan hizalamalar "büyük" sayılır; büyük hizalamalar ve
+  benchmark koşumları ortak bir havuzdan yer alır, aynı anda toplam en fazla
+  ikisi çalışır; fazlası `429` alır. Benchmark uç noktası ayrıca tekli çalışır;
+  bunun gerekçesi kaynak koruması değil, ölçümlerin karşılaştırılabilir
+  kalmasıdır.
+- **Gerekçe:**
+  1. **Bağlayıcı kısıt bellek değil süredir.** 76 MB'lık ek, 512 MB içinde
+     birkaç eşzamanlı isteğe yeter; ancak 21 saniyelik bir istek üretim
+     ortamında belirgin biçimde uzar ve ara katman zaman aşımı riski doğar.
+  2. **Tutarlılık.** İki hesaplama uç noktasına farklı kaynak politikası
+     uygulamak savunulamaz; tek kural her ikisini de yönetir.
+  3. **Erken reddetme.** Tavan kontrolü hesaplama başlamadan yapılır, böylece
+     reddedilen istek kaynak tüketmez.
+  4. **Süreç içi sınır.** Eşzamanlılık sınırı süreç içinde geçerlidir ve
+     dağıtımın tek süreçli olmasına dayanır. Dockerfile henüz yazılmamıştır;
+     yazıldığında uygulama tek işçi (worker) ile başlatılmalıdır.
+- **Sonuçlar:** Dizi başına 5000 karakter sınırı korunur, ancak afin modlarda
+  pratik üst sınır yaklaşık 3160 x 3160'tır (`3nm <= 30 milyon`). Kullanıcı daha
+  uzun diziyi afin modda hizalamak isterse `413` alır ve doğrusal moda geçmesi
+  önerilir. ADR-04'teki bellek gerekçesi bu ölçümlerle doğrulanmıştır; ADR-04'e
+  bu ADR'ye çapraz atıf eklenmiştir.
+- **Değerlendirilen alternatifler:** Yalnızca eşzamanlılık sınırı koymak (tek
+  isteğin süresini kısaltmaz, benchmark ile tutarsız kalır). Afin modlarda dizi
+  uzunluğu sınırını düşürmek (kullanıcıya daha az anlaşılır; hücre tavanı aynı
+  korumayı mod farkını açıklayarak sağlar).
