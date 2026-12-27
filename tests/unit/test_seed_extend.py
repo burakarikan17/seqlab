@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 import random
+import tracemalloc
 
 import pytest
 
@@ -48,8 +50,9 @@ def test_kmer_indeksi_gecersiz_k(k: int) -> None:
 
 
 def test_tohumlar() -> None:
-    assert find_seeds("TTACGT", "ACGACG", 3) == [(2, 0), (2, 3)]
-    assert find_seeds("AC", "ACGT", 3) == []
+    assert list(find_seeds("TTACGT", "ACGACG", 3)) == [(2, 0), (2, 3)]
+    assert list(find_seeds("AC", "ACGT", 3)) == []
+    assert list(find_seeds("ACGT", "AC", 3)) == []
     with pytest.raises(ValueError, match="pozitif"):
         find_seeds("ACGT", "ACGT", 0)
 
@@ -59,6 +62,41 @@ def test_zincirleme() -> None:
     seeds = [(0, 0), (1, 1), (5, 0), (20, 15), (9, 2)]
     assert chain_seeds(seeds, 3) == [(5, 2, 6), (0, 2, 4), (7, 1, 3)]
     assert chain_seeds([], 3) == []
+
+
+def test_tohumlar_uretec() -> None:
+    seeds = find_seeds("AAAA", "AAAA", 3)
+    assert inspect.isgenerator(seeds)
+    assert list(seeds) == [(0, 0), (0, 1), (1, 0), (1, 1)]
+
+
+def test_bitisik_ve_ortusen_tohumlarda_kapsama() -> None:
+    # Köşegen 2: [2,5), [3,6) örtüşür; [6,9) bitişik; [12,15) ayrık.
+    seeds = [(2, 0), (3, 1), (6, 4), (12, 10)]
+    assert chain_seeds(iter(seeds), 3) == [(2, 4, 4 + 3 + 3)]
+
+
+def test_zincirleme_sirasiz_girdiyi_reddeder() -> None:
+    with pytest.raises(ValueError, match="artan"):
+        chain_seeds([(5, 5), (1, 1)], 3)
+
+
+@pytest.mark.slow
+def test_tekrarli_dizide_bellek_sinirli() -> None:
+    """Regresyon: tohumlar listede tutulurken bu girdi 280 MB kullanıyordu.
+
+    50 MB eşiği ölçülen değerin çok üstünde, eski davranışın çok altındadır.
+    """
+    sequence = "A" * 2000
+    tracemalloc.start()
+    try:
+        result = align_seed_extend(sequence, sequence, SCHEME, keep_matrix=False)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert result.metadata["seed_count"] == 1998 * 1998
+    assert result.stats.score == 2000 * 5
+    assert peak < 50 * 2**20
 
 
 # Değişmezler
