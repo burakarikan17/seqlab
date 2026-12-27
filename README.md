@@ -50,6 +50,8 @@ Uygulama `http://localhost:8000` adresinde açılır.
 
 ### Yerel geliştirme
 
+Python 3.12 veya üzeri gerekir.
+
 ```bash
 # Backend
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate

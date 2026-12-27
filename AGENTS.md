@@ -43,7 +43,9 @@ Ders: Hesaplamalı Biyoloji ve Algoritma Tasarımı.
 
 ### Python
 
-- Python 3.11+, `from __future__ import annotations` her modülde
+- Python 3.12+, `from __future__ import annotations` her modülde
+- Docker imajı `python:3.12-slim` tabanlı olacak (Dockerfile Gün 6'da yazılacak);
+  daha eski bir sürüm PEP 695 jenerik sözdizimini ayrıştıramaz
 - Tip ipucu zorunlu (public fonksiyonlarda dönüş tipi dahil)
 - Satır uzunluğu 100
 - Biçimlendirme ve lint: `ruff` (başka araç eklenmez)
