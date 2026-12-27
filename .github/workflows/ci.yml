@@ -30,4 +30,6 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: pip install -r requirements-dev.txt
-      - run: pytest --cov=src/seqlab --cov-report=term-missing
+      # pyproject.toml yerel koşumda 'slow' testleri atlar; CI MUTLAKA tümünü koşmalı.
+      # ci.yml yeniden yazılırsa -m ifadesi korunmalı.
+      - run: pytest -m "slow or not slow" --cov=src/seqlab --cov-report=term-missing
